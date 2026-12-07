@@ -1,14 +1,20 @@
+import { PitchTracker } from './PitchTracker.js';
 import { storage } from './utils/storage.js';
 
-const BUCKET = 32; // samples per stored min / max pair, under a millisecond
+const BUCKET = 128; // samples per stored level, under 3 ms: enough to see the notes, the timing comes from the detectors
 const HISTORY = 30; // s of signal kept, enough for the previous bar at the slowest tempo
 
 // onset detection works on short blocks of samples
 const BLOCK = 64;
-const GATE = 0.01; // -40 dBFS, quieter sounds are ignored
+export const GATE = 0.01; // -40 dBFS, quieter sounds are ignored (and not drawn)
 const RATIO = 3; // a block this many times louder than the recent level starts a note
 const AVERAGE_TIME = 0.1; // s, how fast the recent level follows the signal
 const REFRACTORY = 0.06; // s, at most one onset in this time (shorter at fast subdivisions)
+const SAME_NOTE = 0.04; // s, a pitch change this close to an attack is the attack's own note
+const LATE_ATTACK = 0.002; // s, a pitch change this much before its attack shows the attack was found late
+const RISE = 1.05; // a block this much louder than the one before is still part of the attack
+const RISE_BLOCKS = 16; // how far back (about 20 ms) the start of an attack is looked for
+const RAW = 4096; // samples kept to find where an attack started
 
 const STATS_COUNT = 16; // onsets in the timing statistics
 const STATS_AGE = 10; // s, older onsets drop out of the statistics
@@ -20,7 +26,8 @@ const CALIBRATION_SPREAD = 0.008; // s, hits must agree within this
 const CALIBRATION_TIMEOUT = 12; // s
 
 // Listens to the microphone in the metronome's audio context: keeps the signal for the scope,
-// finds the onsets of played notes and matches them to the clicks.
+// finds the onsets of played notes and matches them to the clicks. A note starts with an attack
+// (a jump in loudness) or, for hammer-ons, pull-offs, slides and legato, with a change of pitch.
 // All times are seconds of the audio context. Signal and onset times are as recorded, so they lag
 // the clicks by `latency` (output plus input); `toClickTime` takes it off.
 // Emits `devices` when the list of inputs may have changed and `change` when the latency or the
@@ -34,12 +41,11 @@ export class MicScope extends EventTarget {
 
     sampleRate = 48000;
     capacity = 0;
-    min = null; // ring buffers of min / max per bucket, indexed by global bucket number % capacity
-    max = null;
+    levels = null; // ring buffer of the peak level per bucket, indexed by global bucket number % capacity
     newest = -1; // global number of the newest bucket
 
     clicks = []; // { time, beat, subBeat, interval }, as scheduled
-    onsets = []; // recorded times of played notes
+    onsets = []; // { time, legato } of played notes in time order; legato: found by a change of pitch
 
     input = storage.get('scopeInput') || ''; // deviceId of the microphone, '' is the browser default
     devices = []; // [{ id, label }] of the audio inputs
@@ -49,7 +55,10 @@ export class MicScope extends EventTarget {
     calibration = null; // { hits, until, stopAfter } while measuring the latency
     message = null; // { text, ok } result of the last measurement
 
-    // onset detector
+    // onset detectors
+    #pitch = null;
+    #raw = new Float32Array(RAW); // the latest samples, indexed by frame % RAW
+    #levels = []; // { frame, level } of the latest blocks
     #average = 0;
     #previousLevel = 0;
     #lastOnset = -Infinity;
@@ -225,25 +234,22 @@ export class MicScope extends EventTarget {
         this.#nodes = null;
     }
 
-    // [min, max] of the signal recorded between two times, null where nothing was recorded
-    peaks(from, to) {
+    // peak level of the signal recorded between two times, null where nothing was recorded
+    level(from, to) {
         const first = Math.max(Math.floor((from * this.sampleRate) / BUCKET), this.newest - this.capacity + 1, 0);
         const last = Math.min(Math.floor((to * this.sampleRate) / BUCKET), this.newest);
         if (last < first) return null;
 
-        let min = 0;
-        let max = 0;
+        let level = 0;
         for (let i = first; i <= last; i++) {
-            const index = i % this.capacity;
-            if (this.min[index] < min) min = this.min[index];
-            if (this.max[index] > max) max = this.max[index];
+            level = Math.max(level, this.levels[i % this.capacity]);
         }
-        return [min, max];
+        return level;
     }
 
     // the click nearest to an onset and how far off it was (s, negative is early); null when none is near
-    match(onset) {
-        const time = this.toClickTime(onset);
+    match(onsetTime) {
+        const time = this.toClickTime(onsetTime);
         let best = null;
         for (let i = this.clicks.length - 1; i >= 0; i--) {
             const click = this.clicks[i];
@@ -261,8 +267,8 @@ export class MicScope extends EventTarget {
         const head = this.head ?? 0;
         const offsets = [];
         for (let i = this.onsets.length - 1; i >= 0 && offsets.length < STATS_COUNT; i--) {
-            if (this.onsets[i] < head - STATS_AGE) break;
-            const hit = this.match(this.onsets[i]);
+            if (this.onsets[i].time < head - STATS_AGE) break;
+            const hit = this.match(this.onsets[i].time);
             if (hit) offsets.push(hit.offset);
         }
         if (offsets.length < 2) return null;
@@ -301,12 +307,13 @@ export class MicScope extends EventTarget {
     #reset(sampleRate) {
         this.sampleRate = sampleRate;
         this.capacity = Math.ceil((HISTORY * sampleRate) / BUCKET);
-        this.min = new Float32Array(this.capacity);
-        this.max = new Float32Array(this.capacity);
+        this.levels = new Float32Array(this.capacity);
         this.newest = -1;
         this.onsets = [];
+        this.#pitch = new PitchTracker(sampleRate, (frame) => this.#pitchChange(frame / sampleRate));
         this.#average = 0;
         this.#previousLevel = 0;
+        this.#levels = [];
         this.#lastOnset = -Infinity;
     }
 
@@ -316,24 +323,22 @@ export class MicScope extends EventTarget {
         // a gap (the tab was busy) is stored as silence, so stale data does not show through
         if (this.newest >= 0) {
             for (let i = Math.max(this.newest + 1, firstBucket - this.capacity); i < firstBucket; i++) {
-                this.min[i % this.capacity] = this.max[i % this.capacity] = 0;
+                this.levels[i % this.capacity] = 0;
             }
         }
 
         for (let start = 0; start < samples.length; start += BUCKET) {
-            let min = 0;
-            let max = 0;
+            let level = 0;
             for (let i = start; i < start + BUCKET; i++) {
-                if (samples[i] < min) min = samples[i];
-                if (samples[i] > max) max = samples[i];
+                level = Math.max(level, Math.abs(samples[i]));
             }
-            const index = (firstBucket + start / BUCKET) % this.capacity;
-            this.min[index] = min;
-            this.max[index] = max;
+            this.levels[(firstBucket + start / BUCKET) % this.capacity] = level;
         }
         this.newest = Math.max(this.newest, firstBucket + samples.length / BUCKET - 1);
 
+        for (let i = 0; i < samples.length; i++) this.#raw[(frame + i) % RAW] = samples[i];
         this.#detect(frame, samples);
+        this.#pitch.push(frame, samples);
         this.#checkCalibration();
     }
 
@@ -353,22 +358,55 @@ export class MicScope extends EventTarget {
             const threshold = Math.max(GATE, this.#average * RATIO);
             const blockTime = (frame + start) / rate;
             if (level > threshold && level > this.#previousLevel && blockTime - this.#lastOnset > refractory) {
-                // the onset is the first sample over the threshold
-                let i = start;
-                while (Math.abs(samples[i]) <= threshold) i++;
-                const time = (frame + i) / rate;
-                this.#lastOnset = time;
+                const time = this.#attackStart(frame + start, level) / rate;
+                this.#lastOnset = blockTime;
                 this.#onset(time);
             }
 
             this.#average += (level - this.#average) * follow;
             this.#previousLevel = level;
+            this.#levels.push({ frame: frame + start, level });
+            if (this.#levels.length > RISE_BLOCKS) this.#levels.shift();
+        }
+    }
+
+    // The threshold is crossed some way into an attack, later still over a note that keeps ringing.
+    // The attack starts where the loudness began to rise: walk back over the blocks that kept growing,
+    // then take the first sample louder than everything in the block before the rise.
+    #attackStart(blockFrame, level) {
+        const levels = this.#levels;
+        let index = levels.length; // the triggering block, not in the list yet
+        let rising = { frame: blockFrame, level };
+        while (index > 0 && rising.level > levels[index - 1].level * RISE) {
+            rising = levels[--index];
+        }
+        // `rising` is the first block of the rise, the one before it is the level the attack grew from
+        const base = index > 0 ? levels[index - 1].level : 0;
+        for (let f = rising.frame; f < rising.frame + BLOCK; f++) {
+            if (Math.abs(this.#raw[f % RAW]) > base) return f;
+        }
+        return rising.frame;
+    }
+
+    // A pitch change is found some 50 ms late, so it may land before the newest attack.
+    // Close to an attack it is the same note. The attack is the more exact start, unless the change
+    // came clearly before it: then the attack hid under a note still ringing and was found late.
+    #pitchChange(time) {
+        let index = this.onsets.length;
+        while (index > 0 && this.onsets[index - 1].time > time) index--;
+        const same = [this.onsets[index - 1], this.onsets[index]].find(
+            (onset) => onset && Math.abs(onset.time - time) < SAME_NOTE
+        );
+        if (same) {
+            if (same.time - time > LATE_ATTACK) same.time = time;
+        } else {
+            this.onsets.splice(index, 0, { time, legato: true });
         }
     }
 
     #onset(time) {
-        this.onsets.push(time);
-        while (this.onsets.length && this.onsets[0] < time - HISTORY) this.onsets.shift();
+        this.onsets.push({ time, legato: false });
+        while (this.onsets.length && this.onsets[0].time < time - HISTORY) this.onsets.shift();
 
         if (this.calibration) {
             // the latest click before the onset; the round trip is always positive
