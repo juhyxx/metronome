@@ -3,11 +3,13 @@ import { MAX_BEATS, TEMPO } from './config.js';
 // Wires the UI to the model: user input changes the model, model changes are rendered.
 export class Controller {
     #model;
+    #scope;
     #view;
     #wakeLock = null;
 
-    constructor(model) {
+    constructor(model, scope) {
         this.#model = model;
+        this.#scope = scope;
         this.#view = {
             root: document.querySelector('#metronome'),
             tempo: document.querySelector('tempo-selector'),
@@ -23,8 +25,13 @@ export class Controller {
             addBeat: document.querySelector('#add-beat'),
             removeBeat: document.querySelector('#remove-beat'),
             help: document.querySelector('#help'),
-            helpTrigger: document.querySelector('#help-trigger')
+            helpTrigger: document.querySelector('#help-trigger'),
+            scope: document.querySelector('timing-scope'),
+            scopeToggle: document.querySelector('#scope-toggle'),
+            latency: document.querySelector('latency-dialog')
         };
+        this.#view.scope.connect(scope, model);
+        this.#view.latency.connect(scope);
         this.#view.tempoInput.min = TEMPO.min;
         this.#view.tempoInput.max = TEMPO.max;
 
@@ -59,6 +66,8 @@ export class Controller {
         view.removeBeat.addEventListener('click', () => model.removeBeat());
         view.memory.addEventListener('load', (event) => model.load(event.detail.slot));
         view.memory.addEventListener('save', (event) => model.save(event.detail.slot));
+        view.scopeToggle.addEventListener('click', () => this.#toggleScope());
+        view.scope.addEventListener('latency', () => view.latency.open());
         view.helpTrigger.addEventListener('click', () => document.body.classList.toggle('help'));
         view.help.addEventListener('click', () => document.body.classList.remove('help'));
     }
@@ -67,7 +76,10 @@ export class Controller {
         const model = this.#model;
 
         document.addEventListener('keydown', (event) => {
-            if (event.target instanceof HTMLInputElement) {
+            if (event.target.closest?.('dialog')) {
+                return; // the dialog handles its own keys
+            }
+            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) {
                 if (event.code === 'Enter') {
                     event.target.blur(); // commits the value and gives the shortcuts back
                 }
@@ -86,6 +98,10 @@ export class Controller {
                     break;
                 case 'ArrowDown':
                     model.tempo = model.tempo - (event.altKey ? 10 : 1);
+                    break;
+                case 'KeyS':
+                    if (event.metaKey || event.ctrlKey) return;
+                    this.#toggleScope();
                     break;
                 case 'Escape':
                     document.body.classList.remove('help');
@@ -124,12 +140,37 @@ export class Controller {
             case 'isPlaying':
                 view.root.classList.toggle('playing', value);
                 value ? this.#lockScreen() : this.#releaseScreen();
+                this.#updateScope();
                 break;
             case 'position':
                 view.beats.position = value;
                 view.monitor.position = value;
                 break;
         }
+    }
+
+    #toggleScope() {
+        const view = this.#view;
+        const on = !view.root.classList.contains('scope');
+
+        view.root.classList.toggle('scope', on);
+        view.scopeToggle.classList.toggle('lit', on);
+        this.#updateScope();
+    }
+
+    // The microphone listens only while the scope is shown and the metronome plays.
+    // Once stopped, the scope holds the last bar.
+    async #updateScope() {
+        const view = this.#view;
+        const listen = view.root.classList.contains('scope') && this.#model.isPlaying;
+
+        view.scope.active = listen;
+        if (listen) {
+            await this.#scope.start();
+        } else {
+            this.#scope.stop();
+        }
+        view.scope.refresh();
     }
 
     async #lockScreen() {

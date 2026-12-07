@@ -1,0 +1,163 @@
+/* the scope gets its own row: between the beats and the knob on a phone, under the knob in landscape */
+#metronome.scope {
+    grid-template:
+        "header" auto
+        "beats" minmax(3.4rem, 1fr)
+        "scope" var(--scope-height)
+        "dial" minmax(0, calc((100vw - 2 * var(--padding)) * 0.77))
+        "controls" auto
+        / minmax(0, 1fr);
+
+    @media (min-aspect-ratio: 1/1) {
+        grid-template:
+            "dial header" auto
+            "dial beats" minmax(0, 1fr)
+            "scope controls" auto
+            / minmax(0, 1fr) clamp(10rem, 40%, 14rem);
+    }
+}
+
+:root {
+    --scope-height: 3.2rem;
+}
+
+/* in portrait the extra row makes the panel taller, everything scales down to keep fitting */
+@media not all and (min-aspect-ratio: 1/1) {
+    :root:has(#metronome.scope) {
+        --panel-height: 21.4;
+    }
+}
+
+timing-scope {
+    display: none;
+    grid-area: scope;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+    min-height: var(--scope-height);
+
+    #metronome.scope & {
+        display: flex;
+    }
+
+    .scope-head {
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+        height: 0.5rem;
+        white-space: nowrap;
+
+        h2 {
+            color: var(--muted);
+            font-size: 0.22rem;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        output {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-transform: uppercase;
+        }
+
+        .average {
+            min-width: 0;
+        }
+
+        .input {
+            flex: 0 1 auto;
+            appearance: none;
+            margin-left: auto;
+            box-shadow: var(--raised);
+            border: 0;
+            border-radius: 2rem;
+            background: var(--bg-button);
+            padding: 0 0.15rem;
+            height: 0.5rem;
+            min-width: 1.2rem;
+            max-width: 3.4rem;
+            overflow: hidden;
+            color: var(--text);
+            font: inherit;
+            font-size: 0.2rem;
+            text-overflow: ellipsis;
+            text-transform: uppercase;
+            cursor: pointer;
+
+            &:focus-visible {
+                outline: 1px solid var(--led);
+            }
+
+            option {
+                background: var(--panel);
+                text-transform: none;
+            }
+        }
+
+        .bar {
+            flex: none;
+            height: 0.5rem;
+        }
+
+        .latency {
+            padding: 0 0.15rem;
+            font-size: 0.2rem;
+        }
+    }
+
+    .scope-screen {
+        position: relative;
+        flex: 1;
+        box-shadow: var(--screen-shadow);
+        border-radius: 0.15rem;
+        background: var(--screen);
+        min-height: 0;
+        overflow: hidden;
+
+        /* faint scanlines */
+        &::after {
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(transparent 0 2px, rgba(0, 0, 0, 0.12) 2px 3px);
+            content: "";
+            pointer-events: none;
+        }
+    }
+
+    canvas {
+        display: block;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+    }
+}
+
+#scope-toggle {
+    align-items: center;
+    padding: 0 0.12rem;
+    color: var(--faint);
+    text-shadow: none;
+    cursor: pointer;
+
+    svg {
+        width: 0.5rem;
+        height: 0.4rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    @media (hover: hover) {
+        &:hover {
+            color: var(--text);
+        }
+    }
+
+    &.lit {
+        color: var(--led);
+        filter: drop-shadow(0 0 4px var(--led));
+    }
+}

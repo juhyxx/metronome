@@ -1,0 +1,165 @@
+/* a screen floating over the panel, like the help */
+latency-dialog dialog {
+    box-shadow: var(--screen-shadow), 0 0 1rem rgba(0, 0, 0, 0.6);
+    border: 0;
+    border-radius: 0.3rem;
+    background: var(--screen);
+    padding: 0.4rem;
+    width: min(9rem, calc(100vw - 2 * var(--padding)));
+    max-height: calc(100dvh - 2 * var(--padding));
+    color: var(--text);
+    font: inherit;
+    text-shadow: inherit;
+    outline: none;
+
+    &[open] {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+    }
+
+    &::backdrop {
+        background: rgba(0, 0, 0, 0.6);
+    }
+
+    h2 {
+        color: var(--led);
+        font-size: 0.3rem;
+        text-shadow: var(--lit-text);
+        text-transform: uppercase;
+    }
+
+    .input-row {
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+        color: var(--text);
+        text-transform: uppercase;
+
+        select {
+            flex: 1;
+            appearance: none;
+            box-shadow: var(--raised);
+            border: 0;
+            border-radius: 2rem;
+            background: var(--bg-button);
+            padding: 0 0.2rem;
+            height: var(--control-height);
+            min-width: 0;
+            overflow: hidden;
+            color: var(--text);
+            font: inherit;
+            text-overflow: ellipsis;
+            text-transform: uppercase;
+            cursor: pointer;
+
+            &:focus-visible {
+                outline: 1px solid var(--led);
+            }
+
+            option {
+                background: var(--panel);
+                text-transform: none;
+            }
+        }
+    }
+
+    h3 {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.22rem;
+        font-weight: inherit;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+    }
+
+    p,
+    ol {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.5;
+    }
+
+    ol {
+        padding-left: 0.4rem;
+    }
+
+    section {
+        display: flex;
+        flex-direction: column;
+        gap: 0.12rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        padding-top: 0.25rem;
+    }
+
+    .bar {
+        height: var(--control-height);
+    }
+
+    .measure-row,
+    .manual-row,
+    .dialog-buttons {
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+        margin-top: 0.08rem;
+    }
+
+    .measure-row .bar {
+        flex: 0 0 2.2rem;
+    }
+
+    /* one LED per click heard */
+    .hits {
+        display: flex;
+        flex: 1;
+        gap: 0.08rem;
+
+        i {
+            flex: 1;
+            box-shadow: var(--led-shadow);
+            border-radius: 1rem;
+            background: var(--led-off);
+            height: 0.2rem;
+
+            &.on {
+                box-shadow: 0 0 6px var(--led);
+                background: var(--led);
+            }
+        }
+    }
+
+    .status {
+        min-height: 1.4em;
+        color: var(--led);
+        text-transform: uppercase;
+
+        &.error {
+            color: var(--led-low);
+        }
+    }
+
+    .manual-row {
+        .bar {
+            flex: 1;
+        }
+
+        .lcd {
+            justify-content: flex-end;
+            min-width: 1.8rem;
+        }
+    }
+
+    .source {
+        color: var(--faint);
+        font-size: 0.2rem;
+    }
+
+    .dialog-buttons {
+        justify-content: flex-end;
+
+        .bar {
+            flex: 0 0 1.8rem;
+        }
+    }
+}

@@ -27,7 +27,9 @@ function fetchSamples() {
 }
 
 // Plays the beats of the model and reports which one is heard through `model.position`.
-export class WaveSound {
+// Every scheduled click is announced by a `click` event with `{ time, beat, subBeat, interval }`
+// as detail: its audio context time and the time to the next click.
+export class WaveSound extends EventTarget {
     #model;
     #context = null;
     #output = null; // master gain, follows the model volume
@@ -38,6 +40,7 @@ export class WaveSound {
     #run = 0; // bumped on every start and stop, callbacks of older runs are ignored
 
     constructor(model) {
+        super();
         this.#model = model;
         this.#downloads = fetchSamples();
         this.#downloads.catch(() => {}); // reported when playback starts
@@ -53,10 +56,8 @@ export class WaveSound {
         model.addEventListener('load', () => (this.#counter = 0));
     }
 
-    async #start() {
-        const run = ++this.#run;
-
-        // created on the first start, which comes from a user gesture as browsers require
+    // created on first use, which has to come from a user gesture as browsers require
+    get context() {
         if (!this.#context) {
             const AudioContextClass = window.AudioContext || window.webkitAudioContext;
             this.#context = new AudioContextClass();
@@ -64,9 +65,14 @@ export class WaveSound {
             this.#output.connect(this.#context.destination);
             this.#applyVolume();
         }
+        return this.#context;
+    }
+
+    async #start() {
+        const run = ++this.#run;
 
         try {
-            await this.#context.resume();
+            await this.context.resume();
             this.#buffers = this.#buffers || this.#decode();
             const buffers = await this.#buffers;
             if (run !== this.#run) return; // stopped while loading
@@ -124,6 +130,7 @@ export class WaveSound {
             }
         });
         this.#showPosition(time, { beat, subBeat: 0 }, run);
+        this.#announce(time, beat, 0, delay / subdivisions);
 
         if (subdivisions > 1) {
             for (let i = 0; i < subdivisions; i++) {
@@ -131,10 +138,15 @@ export class WaveSound {
                 this.#play(samples.subdiv, subTime, SUBDIVISION_GAIN[i % 2], SUBDIVISION_PANNING[i % 2]);
                 if (i > 0) {
                     this.#showPosition(subTime, { beat, subBeat: i }, run);
+                    this.#announce(subTime, beat, i, delay / subdivisions);
                 }
             }
         }
         this.#counter = (beat + 1) % model.beats.length;
+    }
+
+    #announce(time, beat, subBeat, interval) {
+        this.dispatchEvent(new CustomEvent('click', { detail: { time, beat, subBeat, interval } }));
     }
 
     #play(buffer, time, gain, pan = 0) {

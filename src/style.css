@@ -7,6 +7,8 @@
 @import url(./components/VolumeSelector.css);
 @import url(./components/PlayButton.css);
 @import url(./components/MemManager.css);
+@import url(./components/TimingScope.css);
+@import url(./components/LatencyDialog.css);
 
 @font-face {
     font-family: "Silkscreen";
